@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0b0f1a">
+<title>TFT Remote</title>
+<style>
+  :root { --bg:#0b0f1a; --card:#151b2b; --line:#232c42; --text:#e8ecf5; --muted:#8a93a8;
+          --gold:#d9a441; --green:#2fbf71; --red:#e0525a; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; background:var(--bg); color:var(--text);
+         font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+         padding:max(16px,env(safe-area-inset-top)) 16px 32px; }
+  h1 { font-size:18px; margin:0 0 14px; letter-spacing:.04em; color:var(--gold); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:18px; margin-bottom:14px; }
+  .status { font-size:26px; font-weight:700; }
+  .sub { color:var(--muted); font-size:14px; margin-top:4px; white-space:pre-line; }
+  .dot { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:8px; background:var(--red); }
+  .dot.on { background:var(--green); }
+  button { width:100%; border:0; border-radius:14px; padding:16px; font-size:18px; font-weight:700;
+           color:#fff; background:#2a3550; margin-top:10px; }
+  button:active { transform:scale(.98); }
+  .accept { background:var(--green); font-size:30px; padding:34px 16px; }
+  .decline { background:transparent; border:1px solid var(--red); color:var(--red); }
+  .row { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+  .switch { position:relative; width:54px; height:32px; flex:none; }
+  .switch input { opacity:0; width:0; height:0; }
+  .slider { position:absolute; inset:0; background:#2a3550; border-radius:32px; transition:.2s; }
+  .slider:before { content:""; position:absolute; width:26px; height:26px; left:3px; top:3px; background:#fff; border-radius:50%; transition:.2s; }
+  input:checked + .slider { background:var(--green); }
+  input:checked + .slider:before { transform:translateX(22px); }
+  .popped { border-color:var(--green); box-shadow:0 0 0 3px rgba(47,191,113,.35); animation:pulse 1s infinite; }
+  @keyframes pulse { 50% { box-shadow:0 0 0 8px rgba(47,191,113,.1); } }
+  .timer { font-size:22px; font-weight:800; text-align:center; color:var(--green); }
+  .log { font:12px/1.6 ui-monospace,Menlo,Consolas,monospace; color:var(--muted); white-space:pre-wrap; }
+  .hidden { display:none; }
+</style>
+</head>
+<body>
+  <h1>TFT REMOTE</h1>
+
+  <div class="card">
+    <div class="status"><span class="dot" id="dot"></span><span id="status">Connecting…</span></div>
+    <div class="sub" id="sub"></div>
+  </div>
+
+  <div class="card popped hidden" id="popCard">
+    <div class="timer" id="timer">QUEUE POPPED</div>
+    <button class="accept" onclick="act('accept')">ACCEPT</button>
+    <button class="decline hidden" id="declineBtn" onclick="act('decline')">Decline</button>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <div><b>Auto-accept</b><div class="sub" id="autoSub">Accepts automatically when the queue pops</div></div>
+      <label class="switch"><input type="checkbox" id="auto" onchange="setAuto(this.checked)"><span class="slider"></span></label>
+    </div>
+    <button id="alertBtn" onclick="enableAlerts()">🔔 Enable sound + vibration alerts</button>
+  </div>
+
+  <div class="card"><div class="log" id="log"></div></div>
+
+<script>
+const token = new URLSearchParams(location.search).get("t") || "";
+const $ = id => document.getElementById(id);
+let alertsOn = false, audioCtx = null, lastPopped = false, beepTimer = null;
+
+async function api(path, opts={}) {
+  const r = await fetch(`/api/${path}?t=${encodeURIComponent(token)}`, opts);
+  return r.json();
+}
+async function act(path) { try { await api(path, { method: "POST" }); } catch (e) {} setTimeout(refresh, 600); }
+async function setAuto(on) { await api("auto", { method: "POST", body: JSON.stringify({ on }) }); refresh(); }
+
+function enableAlerts() {
+  audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+  audioCtx.resume();
+  alertsOn = true;
+  beep();
+  $("alertBtn").textContent = "🔔 Alerts on (keep this page open)";
+  if (navigator.wakeLock) navigator.wakeLock.request("screen").catch(() => {});
+}
+function beep() {
+  if (!alertsOn || !audioCtx) return;
+  [0, 0.18].forEach(t => {
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.frequency.value = 880; o.connect(g); g.connect(audioCtx.destination);
+    g.gain.setValueAtTime(0.3, audioCtx.currentTime + t);
+    g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + t + 0.15);
+    o.start(audioCtx.currentTime + t); o.stop(audioCtx.currentTime + t + 0.16);
+  });
+  if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+}
+function stopBeeping() { clearInterval(beepTimer); beepTimer = null; document.title = "TFT Remote"; }
+
+async function refresh() {
+  let s;
+  try { s = await api("status"); }
+  catch (e) {
+    $("dot").classList.remove("on");
+    $("status").textContent = "Can't reach PC";
+    $("sub").textContent = "Is tft_remote.py still running? Same Wi-Fi?";
+    return;
+  }
+  $("dot").classList.toggle("on", s.screenOk !== false);
+  $("auto").checked = !!s.autoAccept;
+  $("autoSub").textContent = `Clicks Accept ${s.autoDelay}s after the queue pops`;
+  $("declineBtn").classList.toggle("hidden", !s.hasDecline);
+  $("log").textContent = (s.events || []).join("\n");
+
+  const popped = s.phase === "popped";
+  if (popped) { $("status").textContent = "QUEUE POPPED!"; $("sub").textContent = `Popped ${Math.round(s.poppedFor || 0)}s ago`; }
+  else if (s.phase === "noTft") { $("status").textContent = "TFT isn't open"; $("sub").textContent = "Open TFT on your PC (not minimised)."; }
+  else if (s.phase === "clicked") { $("status").textContent = "Accepted ✓"; $("sub").textContent = "Waiting for the game to load"; }
+  else if (s.screenOk === false) { $("status").textContent = "PC screen is off"; $("sub").textContent = "Screen looks black. Keep it on and unlocked."; }
+  else { $("status").textContent = "Watching for queue pop"; $("sub").textContent = "Queue up in TFT, then you can walk away."; }
+
+  $("popCard").classList.toggle("hidden", !popped);
+  if (popped && !lastPopped) { beep(); beepTimer = setInterval(beep, 1500); document.title = "🔔 QUEUE POPPED"; }
+  if (!popped) stopBeeping();
+  lastPopped = popped;
+}
+
+refresh();
+setInterval(refresh, 1000);
+</script>
+</body>
+</html>

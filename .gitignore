@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+pc/build/
+pc/dist/
+pc/*.spec
+pc/TFTRemote.apk
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+.idea/
+*.iml

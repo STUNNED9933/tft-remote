@@ -1,0 +1,4 @@
+*.bat text eol=crlf
+*.keystore binary
+*.png binary
+*.ico binary

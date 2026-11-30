@@ -1,0 +1,75 @@
+# Every push to main builds the phone app (APK) and the PC app (EXE, with the APK
+# inside it) and publishes them as the latest GitHub Release.
+name: Build TFT Remote
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Build APK
+        working-directory: android
+        run: gradle assembleRelease --no-daemon --stacktrace
+      - run: cp android/app/build/outputs/apk/release/app-release.apk TFTRemote.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: TFTRemote.apk
+
+  windows:
+    needs: android
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: apk
+          path: pc
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build EXE
+        working-directory: pc
+        shell: cmd
+        run: |
+          python -m pip install pyinstaller mss numpy opencv-python-headless qrcode pillow || exit /b 1
+          python -m PyInstaller --noconfirm --onefile --windowed --name TFTRemote --icon assets\icon.ico --add-data "phone.html;." --add-data "assets;assets" --add-data "TFTRemote.apk;." app.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exe
+          path: pc/dist/TFTRemote.exe
+
+  release:
+    needs: [android, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.${{ github.run_number }}
+          name: TFT Remote 1.${{ github.run_number }}
+          make_latest: true
+          body: |
+            **PC:** download **TFTRemote.exe** and run it.
+            **Phone (Android):** scan the QR code shown on your PC with your phone's camera. It installs the app and pairs it.
+            (Or download **TFTRemote.apk** below and install it.)
+          files: |
+            TFTRemote.exe
+            TFTRemote.apk
